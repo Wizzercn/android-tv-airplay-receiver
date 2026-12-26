@@ -24,6 +24,12 @@ final class ReceiverSettings {
     ReceiverSettings(Context context) {
         this.context = context.getApplicationContext();
         this.preferences = this.context.getSharedPreferences(FILE, Context.MODE_PRIVATE);
+        // Apply the requested defaults once when upgrading from the H1S trial.
+        if (!preferences.getBoolean("h1s_defaults_v2", false)) {
+            preferences.edit().putBoolean(KEY_START_ON_BOOT, true)
+                    .putInt(KEY_VIDEO_HEIGHT, 1080)
+                    .putBoolean("h1s_defaults_v2", true).apply();
+        }
     }
 
     String name() {

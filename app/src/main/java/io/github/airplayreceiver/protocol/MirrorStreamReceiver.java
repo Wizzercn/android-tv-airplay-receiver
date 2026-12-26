@@ -136,24 +136,32 @@ final class MirrorStreamReceiver {
         // Replace each 4-byte big-endian NAL length with an Annex B start code.
         boolean keyFrame = false;
         int position = 0;
+        int written = 0;
         while (position + 4 <= payload.length) {
             int nalLength = ((payload[position] & 0xFF) << 24) | ((payload[position + 1] & 0xFF) << 16)
                     | ((payload[position + 2] & 0xFF) << 8) | (payload[position + 3] & 0xFF);
-            if (nalLength <= 0 || nalLength > payload.length - position - 4) {
+            // Ignore empty NAL delimiters and keep valid slices on either side.
+            if (nalLength == 0) {
+                position += 4;
+                continue;
+            }
+            if (nalLength < 0 || nalLength > payload.length - position - 4) {
                 ReceiverLog.w(TAG, "Dropping frame with invalid NAL length " + nalLength
                         + " at " + position + " of " + payload.length + " (decryption out of step?)");
                 return;
             }
-            payload[position] = 0;
-            payload[position + 1] = 0;
-            payload[position + 2] = 0;
-            payload[position + 3] = 1;
+            payload[written++] = 0;
+            payload[written++] = 0;
+            payload[written++] = 0;
+            payload[written++] = 1;
             int nalType = payload[position + 4] & 0x1F;
-            if (nalType == 5) {
-                keyFrame = true;
-            }
+            if (nalType == 5) keyFrame = true;
+            if (written != position + 4) System.arraycopy(payload, position + 4, payload, written, nalLength);
+            written += nalLength;
             position += 4 + nalLength;
         }
+        if (written == 0 || position != payload.length) return;
+        if (written < payload.length) payload = java.util.Arrays.copyOf(payload, written);
         framesReceived++;
         listener.onVideoFrame(payload, TimingClient.ntpToNanoseconds(timestamp), keyFrame);
     }

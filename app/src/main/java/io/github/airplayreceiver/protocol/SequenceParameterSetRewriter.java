@@ -16,14 +16,31 @@ public final class SequenceParameterSetRewriter {
     /** Returns the rewritten SPS NAL unit (with its one-byte header), or the input if parsing fails. */
     public static byte[] rewrite(byte[] nal) {
         try {
-            return rewriteOrThrow(nal);
+            return rewriteOrThrow(nal, false);
         } catch (RuntimeException error) {
             ReceiverLog.w("SpsRewriter", "Keeping original SPS: " + error);
             return nal;
         }
     }
 
-    static byte[] rewriteOrThrow(byte[] nal) {
+    public static byte[] forH1s(byte[] nal) {
+        try {
+            return rewriteOrThrow(nal, true);
+        } catch (RuntimeException invalid) {
+            return nal;
+        }
+    }
+
+    private static void timing(BitWriter out) {
+        out.bits(1, 1);
+        out.bits(1, 32);
+        out.bits(60, 32);
+        out.bits(0, 1); // nominal 30 Hz, not fixed rate
+    }
+
+    static byte[] rewriteOrThrow(byte[] nal) { return rewriteOrThrow(nal, false); }
+
+    private static byte[] rewriteOrThrow(byte[] nal, boolean fillTiming) {
         byte[] rbsp = removeEmulationPrevention(nal, 1);
         BitReader in = new BitReader(rbsp);
 
@@ -76,7 +93,9 @@ public final class SequenceParameterSetRewriter {
         if (!vuiPresent) {
             out.copy(rbsp, 0, vuiFlagPosition);
             out.bits(1, 1); // vui_parameters_present_flag
-            out.bits(0, 8); // aspect, overscan, video signal, chroma loc, timing, nal hrd, vcl hrd, pic struct
+            out.bits(0, 4);
+            if (fillTiming) timing(out); else out.bits(0, 1);
+            out.bits(0, 3);
         } else {
             if (in.bits(1) == 1) { // aspect_ratio_info_present_flag
                 if (in.bits(8) == 255) in.bits(32);
@@ -90,10 +109,17 @@ public final class SequenceParameterSetRewriter {
                 in.ue();
                 in.ue();
             }
+            int timingFlag = in.position;
+            int copyFrom = 0;
             if (in.bits(1) == 1) {
                 in.bits(32);
                 in.bits(32);
                 in.bits(1);
+            }
+            else if (fillTiming) {
+                out.copy(rbsp, 0, timingFlag);
+                timing(out);
+                copyFrom = in.position;
             }
             boolean nalHrd = in.bits(1) == 1;
             if (nalHrd) skipHrd(in);
@@ -101,7 +127,7 @@ public final class SequenceParameterSetRewriter {
             if (vclHrd) skipHrd(in);
             if (nalHrd || vclHrd) in.bits(1);
             in.bits(1); // pic_struct_present_flag
-            out.copy(rbsp, 0, in.position);
+            out.copy(rbsp, copyFrom, in.position);
         }
         out.bits(1, 1); // bitstream_restriction_flag
         out.bits(1, 1); // motion_vectors_over_pic_boundaries_flag

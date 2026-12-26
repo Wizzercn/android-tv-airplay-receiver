@@ -88,6 +88,10 @@ final class VideoRenderer {
     private int cachedBytes;
     private boolean cacheValid;
     private final MediaCodec.BufferInfo bufferInfo = new MediaCodec.BufferInfo();
+    private static final boolean H1S = Build.DISPLAY.contains("guava_H1Pro");
+    private long firstInput;
+    private boolean outputSeen, retried;
+    private byte[] inlineSps, inlinePps;
     private long framesDecoded;
     private long framesDropped;
     private long lastPresentation;
@@ -196,19 +200,25 @@ final class VideoRenderer {
         try {
             while (running) {
                 Object item = queue.poll();
-                if (item == null) {
-                    if (codec != null) {
-                        // Wait inside the codec so a decoded frame is shown the moment it is ready.
-                        drainOutput(4000);
-                        continue;
-                    }
-                    try {
-                        item = queue.poll(10, TimeUnit.MILLISECONDS);
-                    } catch (InterruptedException interrupted) {
-                        break;
-                    }
-                }
                 try {
+                    if (H1S && !outputSeen && !retried && cacheValid && surface != null
+                            && firstInput != 0 && System.nanoTime() - firstInput > 680000000L) {
+                        retried = true;
+                        ReceiverLog.w(TAG, "First frame timeout: restarting with original SPS");
+                        restartCodec();
+                    }
+                    if (item == null) {
+                        if (codec != null) {
+                            // Wait inside the codec so a decoded frame is shown the moment it is ready.
+                            drainOutput(4000);
+                            continue;
+                        }
+                        try {
+                            item = queue.poll(10, TimeUnit.MILLISECONDS);
+                        } catch (InterruptedException interrupted) {
+                            break;
+                        }
+                    }
                     if (item instanceof Frame) {
                         handleFrame((Frame) item);
                     } else if (item instanceof Parameters) {
@@ -220,12 +230,22 @@ final class VideoRenderer {
                         parameters = null;
                         clearCache();
                         awaitingKeyFrame = false;
+                        retried = false;
+                        framesDecoded = 0;
+                        statisticsStart = statisticsFrames = latencySum = latencyMaximum = 0;
                     }
                     drainOutput(0);
                 } catch (RuntimeException error) {
                     // MediaCodec reports most failures as IllegalStateException; start over with a fresh codec.
                     ReceiverLog.e(TAG, "Decoder error, restarting the codec", error);
-                    restartCodec();
+                    releaseCodec();
+                    if (!retried) {
+                        retried = true;
+                        try { restartCodec(); } catch (RuntimeException retryError) {
+                            ReceiverLog.e(TAG, "Decoder retry failed", retryError);
+                            releaseCodec();
+                        }
+                    }
                 } finally {
                     if (item instanceof SurfaceChange) {
                         ((SurfaceChange) item).handled.countDown();
@@ -247,6 +267,7 @@ final class VideoRenderer {
                 || !Arrays.equals(parameters.pps, next.pps);
         parameters = next;
         if (changed) {
+            retried = false;
             // New parameters are always followed by a key frame, so older frames are useless.
             clearCache();
             if (surface != null) {
@@ -282,6 +303,7 @@ final class VideoRenderer {
             clearCache();
             cacheValid = true;
         }
+        if (H1S && !cacheValid && !outputSeen) return;
         if (cacheValid) {
             cache.add(frame);
             cachedBytes += frame.data.length;
@@ -310,15 +332,29 @@ final class VideoRenderer {
         int height = current.height > 0 ? current.height : 1080;
         try {
             MediaFormat format = MediaFormat.createVideoFormat(MIME_TYPE, width, height);
-            byte[] sps = SequenceParameterSetRewriter.rewrite(current.sps);
+            // H1S: the MStar decoder stalls on portrait iPhone mirroring streams.
+            boolean h1s = H1S;
+            byte[] sps = (h1s ? (retried ? current.sps : SequenceParameterSetRewriter.forH1s(current.sps))
+                    : SequenceParameterSetRewriter.rewrite(current.sps)).clone();
+            byte[] pps = current.pps.clone();
+            if (h1s) {
+                format.setInteger(MediaFormat.KEY_FRAME_RATE, 30);
+                format.setInteger("low-latency", 1);
+                sps[0] = 0x67;
+                pps[0] = 0x68;
+            }
             ReceiverLog.i(TAG, "SPS " + ReceiverLog.hex(current.sps) + " rewritten to " + ReceiverLog.hex(sps));
-            format.setByteBuffer("csd-0", ByteBuffer.wrap(withStartCode(sps)));
-            format.setByteBuffer("csd-1", ByteBuffer.wrap(withStartCode(current.pps)));
+            inlineSps = withStartCode(sps);
+            inlinePps = withStartCode(pps);
+            format.setByteBuffer("csd-0", ByteBuffer.wrap(inlineSps));
+            format.setByteBuffer("csd-1", ByteBuffer.wrap(inlinePps));
             format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, Math.max(width * height, 1024 * 1024));
             // MediaTek extensions read by the Fire TV's ACodec: output each picture as soon as it is
             // decoded instead of filling the picture buffer first. Other decoders ignore unknown keys.
-            format.setInteger("vdec-lowlatency", 1);
-            format.setInteger("vdec-no-reorder", 1);
+            if (!h1s) {
+                format.setInteger("vdec-lowlatency", 1);
+                format.setInteger("vdec-no-reorder", 1);
+            }
             codec = MediaCodec.createDecoderByType(MIME_TYPE);
             if (Build.VERSION.SDK_INT >= 30 && codec.getCodecInfo().getCapabilitiesForType(MIME_TYPE)
                     .isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)) {
@@ -340,6 +376,8 @@ final class VideoRenderer {
     }
 
     private void releaseCodec() {
+        firstInput = 0;
+        outputSeen = false;
         if (codec != null) {
             try {
                 codec.stop();
@@ -374,14 +412,20 @@ final class VideoRenderer {
                     return;
                 }
                 buffer.clear();
+                if (frame.keyFrame && H1S
+                        && buffer.remaining() >= frame.data.length + inlineSps.length + inlinePps.length) {
+                    buffer.put(inlineSps).put(inlinePps);
+                    ReceiverLog.i(TAG, "Submitting IDR with in-band H.264 parameters");
+                }
                 buffer.put(frame.data);
                 // Presentation times must increase; sender clock jumps would otherwise stall some decoders.
                 long presentation = Math.max(frame.presentationMicroseconds, lastPresentation + 1);
                 lastPresentation = presentation;
+                if (firstInput == 0) firstInput = System.nanoTime();
                 if (queuedAt.size() < 256) {
                     queuedAt.put(presentation, System.nanoTime());
                 }
-                codec.queueInputBuffer(index, 0, frame.data.length, presentation,
+                codec.queueInputBuffer(index, 0, buffer.position(), presentation,
                         frame.keyFrame ? MediaCodec.BUFFER_FLAG_KEY_FRAME : 0);
                 return;
             }
@@ -407,8 +451,9 @@ final class VideoRenderer {
                 codec.releaseOutputBuffer(index, true);
                 framesDecoded++;
                 recordLatency(bufferInfo.presentationTimeUs);
-                if (framesDecoded == 1) {
-                    ReceiverLog.i(TAG, "First frame rendered");
+                if (!outputSeen) {
+                    outputSeen = true;
+                    ReceiverLog.i(TAG, "First frame rendered after " + ((System.nanoTime() - firstInput) / 1000000) + " ms");
                 }
             } else if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                 ReceiverLog.i(TAG, "Decoder output format " + codec.getOutputFormat());
