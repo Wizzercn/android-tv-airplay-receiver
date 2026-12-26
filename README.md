@@ -1,4 +1,6 @@
-# Android TV AirPlay Receiver
+# Android TV AirPlay Receiver · 极米 H1S
+
+本分支基于 [exgota/android-tv-airplay-receiver](https://github.com/exgota/android-tv-airplay-receiver) 的 `9fccd79`，适配极米 H1S。当前版本为 **0.1.3-h1s**。查看[中文安装说明、实测和限制](H1S.md)。
 
 AirPlay receiver for old Android TV hardware: screen mirroring (H.264), audio (AAC-ELD, AAC-LC, ALAC, PCM), and photos. Pure Java, no native code, no root. About 270 KB.
 
@@ -20,8 +22,6 @@ Needs JDK 17 and Android SDK 34.
 ```sh
 ./gradlew assembleRelease
 adb install -r app/build/outputs/apk/release/app-release.apk
-# Android 10+: allow the service to open the video screen from the background
-adb shell appops set io.github.airplayreceiver SYSTEM_ALERT_WINDOW allow
 ```
 
 Open the app once. It runs as a foreground service, starts on boot, and advertises over mDNS on port 7000.
