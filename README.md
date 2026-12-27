@@ -1,6 +1,6 @@
-# Android TV AirPlay Receiver · 极米 H1S
+# Android TV AirPlay Receiver · Sony XR-65X90J
 
-本分支基于 [exgota/android-tv-airplay-receiver](https://github.com/exgota/android-tv-airplay-receiver) 的 `9fccd79`，适配极米 H1S。当前版本为 **0.1.3-h1s**。查看[中文安装说明、实测和限制](H1S.md)。
+本分支基于 [exgota/android-tv-airplay-receiver](https://github.com/exgota/android-tv-airplay-receiver) 的 `9fccd79`，适配Sony XR-65X90J。当前版本为 **0.1.3-h1s**。查看[中文安装说明、实测和限制](H1S.md)。
 
 AirPlay receiver for old Android TV hardware: screen mirroring (H.264), audio (AAC-ELD, AAC-LC, ALAC, PCM), and photos. Pure Java, no native code, no root. About 270 KB.
 
