@@ -3,13 +3,19 @@ package io.github.airplayreceiver.android;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
+import android.content.ActivityNotFoundException;
+import android.content.Intent;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.text.InputType;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import io.github.airplayreceiver.R;
 
@@ -81,6 +87,19 @@ public final class MainActivity extends Activity implements ReceiverService.Stat
     protected void onResume() {
         super.onResume();
         ReceiverService.setStatusObserver(this);
+        View access = findViewById(R.id.background_access);
+        boolean needsAccess = Build.VERSION.SDK_INT >= 29 && !Settings.canDrawOverlays(this);
+        access.setVisibility(needsAccess ? View.VISIBLE : View.GONE);
+        if (needsAccess) {
+            access.setOnClickListener(view -> {
+                try {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:" + getPackageName())));
+                } catch (ActivityNotFoundException | SecurityException unavailable) {
+                    Toast.makeText(this, R.string.access_unavailable, Toast.LENGTH_LONG).show();
+                }
+            });
+        }
     }
 
     @Override

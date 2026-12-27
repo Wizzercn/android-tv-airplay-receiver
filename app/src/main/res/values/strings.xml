@@ -14,4 +14,6 @@
     <string name="resolution_1080">Quality: 1080p</string>
     <string name="resolution_720">Quality: 720p (faster)</string>
     <string name="resolution_2160">Quality: 4K (Mac only)</string>
+    <string name="background_access">Allow background display</string>
+    <string name="access_unavailable">Enable Display over other apps for AirPlay Receiver in TV settings.</string>
 </resources>
